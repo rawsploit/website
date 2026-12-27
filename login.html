@@ -80,6 +80,7 @@
           <div class="geo-map" id="suMap"></div>
           <p class="geo-status" id="suGeo"></p>
         </div>
+        <label class="field"><span>PIN code</span><input id="suPin" inputmode="numeric" maxlength="6" placeholder="Filled in from your location"></label>
         <label class="field"><span id="suAddrLabel">Address <small class="muted" style="font-weight:400">(optional)</small></span><textarea id="suAddr" rows="2" maxlength="300"></textarea></label>
         <label class="field"><span>Choose a password</span><input id="suPw1" type="password" autocomplete="new-password" minlength="8"></label>
         <label class="field"><span>Type it again</span><input id="suPw2" type="password" autocomplete="new-password"></label>
@@ -276,7 +277,14 @@
     if (area) geoMsg("✓ We deliver here" + (area.name ? " (" + area.name + ")" : "") + ".", "good");
     else geoMsg("Sorry, we don't service this area yet.", "bad");
     $("suError").textContent = "";
-    if (fillAddress && !$("suAddr").value.trim()) CPMap.reverse(lat, lng).then(function (a) { if (a && !$("suAddr").value.trim()) $("suAddr").value = a; });
+    if (fillAddress) {
+      var pinBox = $("suPin"), typed = pinBox.dataset.typed === "1";
+      CPMap.reverse(lat, lng).then(function (a) {
+        if (a.label && !$("suAddr").value.trim()) $("suAddr").value = a.label;
+        if (a.postcode && !typed) { pinBox.value = a.postcode; return null; }
+        return typed ? null : CPMap.nearestPin(lat, lng);
+      }).then(function (n) { if (n && pinBox.dataset.typed !== "1") pinBox.value = n.pin; });
+    }
   }
   function find() {
     var q = $("suFind").value, list = $("suFindList");
@@ -301,7 +309,8 @@
     }, function () { geoMsg("Couldn't get your location. Allow location for this site, or search or tap the map.", "bad"); },
     { enableHighAccuracy: true, timeout: 15000 });
   };
-  ["suName", "suContact", "suEmail", "suPhone", "suGst", "suPw1", "suPw2"].forEach(function (id) {
+  $("suPin").addEventListener("input", function () { this.value = this.value.replace(/\D/g, "").slice(0, 6); this.dataset.typed = this.value ? "1" : ""; });
+  ["suName", "suContact", "suEmail", "suPhone", "suGst", "suPin", "suPw1", "suPw2"].forEach(function (id) {
     $(id).addEventListener("input", function () { $("suError").textContent = ""; $("suDupe").hidden = true; $("suSubmit").hidden = false; });
   });
 
@@ -310,7 +319,7 @@
     return { type: suType, name: $("suName").value.trim(), contact: biz ? $("suContact").value.trim() : "",
              email: $("suEmail").value.trim(), phone: $("suPhone").value.trim(), gstin: biz ? $("suGst").value.replace(/\s/g, "").toUpperCase() : "",
              address: $("suAddr").value.trim(), password: $("suPw1").value,
-             lat: here ? here.lat : "", lng: here ? here.lng : "" };
+             lat: here ? here.lat : "", lng: here ? here.lng : "", pincode: $("suPin").value.trim() };
   }
   function signupCheck(d) {
     if (!d.type) return "Choose Individual or Shop / business.";
@@ -321,6 +330,7 @@
     if (d.type === "business" && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(d.gstin)) return "Enter a valid GST number: 15 characters, like 29ABCDE1234F1Z5.";
     if (!here) return "Mark your location on the map.";
     if (!here.ok) return "Sorry, we don't service this area yet.";
+    if (!/^[1-9][0-9]{5}$/.test(d.pincode)) return "Enter your 6-digit PIN code.";
     if (d.password.length < 8) return "Choose a password of at least 8 characters.";
     if (d.password !== $("suPw2").value) return "The two passwords don't match.";
     return "";

@@ -147,13 +147,14 @@
     var adding = false, map = null, layers = [];
     body.innerHTML = '<div class="panel"><h3>8. Service area</h3>' +
       '<p class="muted" style="margin:0 0 12px">Where you deliver. Add a circle for each place you serve: its centre and how far around it. ' +
-      'New customers signing up on your website mark their location on a map; outside every circle they see <i>"Sorry, we don\'t service this area yet."</i> ' +
+      'New customers signing up on your website mark their location on a map and give their PIN code; outside every circle they see <i>"Sorry, we don\'t service this area yet."</i> ' +
       'With no circles, customers anywhere can sign up.</p>' +
       '<div class="geo-search" style="max-width:520px;margin-bottom:6px"><input id="saFind" placeholder="Find a place to centre a circle on"><button class="btn btn-line btn-small" type="button" id="saFindBtn">Find</button></div>' +
       '<div class="geo-results" id="saFindList" hidden style="max-width:520px"></div>' +
       '<div class="row-actions" style="margin:8px 0"><button class="btn btn-ink btn-small" type="button" id="saAdd">+ Add a circle</button><span class="muted" id="saHint"></span></div>' +
       '<div class="geo-map" id="saMap" style="height:380px"></div>' +
       '<table class="tbl" style="margin-top:12px"><thead><tr><th>Name</th><th style="width:150px">Radius (km)</th><th style="width:200px">Centre</th><th style="width:90px"></th></tr></thead><tbody id="saRows"></tbody></table>' +
+      '<div class="sa-pins" id="saPins"></div>' +
       '<p class="form-error" role="alert" id="saErr"></p><p class="muted" id="saOk"></p>' +
       '<div class="row-actions"><button class="btn btn-ink" type="button" id="saSave">Save service area</button></div></div>';
     var q = function (id) { return body.querySelector("#" + id); };
@@ -176,9 +177,46 @@
           '<td class="muted">' + a.lat.toFixed(4) + ", " + a.lng.toFixed(4) + '</td><td><button class="btn btn-line btn-small" type="button" data-x="' + i + '">Remove</button></td></tr>';
       }).join("") : '<tr><td colspan="4" class="muted">No circles yet: customers anywhere can sign up. Press <b>+ Add a circle</b>, then tap the map.</td></tr>';
       q("saRows").querySelectorAll("[data-n]").forEach(function (inp) { inp.oninput = function () { list[inp.dataset.n].name = inp.value; }; inp.onchange = draw; });
-      q("saRows").querySelectorAll("[data-k]").forEach(function (inp) { inp.oninput = function () { var v = Number(inp.value); if (v > 0) { list[inp.dataset.k].km = v; draw(); } }; });
+      q("saRows").querySelectorAll("[data-k]").forEach(function (inp) { inp.oninput = function () { var v = Number(inp.value); if (v > 0) { list[inp.dataset.k].km = v; draw(); pinsSoon(); } }; });
       q("saRows").querySelectorAll("[data-x]").forEach(function (b) { b.onclick = function () { list.splice(Number(b.dataset.x), 1); draw(); rows(); }; });
       q("saOk").textContent = "";
+      pinsSoon();
+    }
+
+    /* PIN codes each circle covers (from India Post's directory); a PIN on the edge has post offices both in and out */
+    var pinTimer = null, pinRun = 0, pinLists = [];
+    function pinsSoon() { clearTimeout(pinTimer); pinTimer = setTimeout(countPins, 500); }
+    function countPins() {
+      var box = q("saPins"); if (!box) return;
+      if (!list.length) { box.innerHTML = ""; pinLists = []; return; }
+      var run = ++pinRun;
+      box.innerHTML = '<p class="muted">Counting the PIN codes in each circle…</p>';
+      Promise.all(list.map(function (a) { return CPMap.pinsInCircle(a); })).then(function (all) {
+        if (run !== pinRun || !q("saPins")) return;
+        pinLists = all;
+        var seen = {};
+        all.forEach(function (l) { l.forEach(function (x) { seen[x.pin] = 1; }); });
+        box.innerHTML = '<h4 style="margin:14px 0 6px">PIN codes covered</h4>' +
+          '<p class="muted" style="margin:0 0 8px">' + Object.keys(seen).length + " PIN code" + (Object.keys(seen).length === 1 ? "" : "s") + " in all. " +
+          '<i>Edge</i> means the PIN area is only partly inside: some of its post offices are outside the circle. ' +
+          '<button class="btn btn-line btn-small" type="button" id="saPinCsv">Download the list (Excel)</button></p>' +
+          list.map(function (a, i) {
+            var l = all[i], edge = l.filter(function (x) { return x.edge; }).length;
+            return '<details class="sa-pin-list"><summary><b>' + esc(a.name) + "</b>: " + l.length + " PIN code" + (l.length === 1 ? "" : "s") +
+              (edge ? ' <span class="muted">(' + edge + " on the edge)</span>" : "") + "</summary>" +
+              (l.length ? '<p class="sa-pin-chips">' + l.map(function (x) {
+                return '<span class="sa-pin' + (x.edge ? " edge" : "") + '" title="' + esc(x.place + (x.edge ? " · partly inside" : "")) + '">' + x.pin + "</span>";
+              }).join("") + "</p>" : '<p class="muted">No post offices inside. Make the circle bigger.</p>') + "</details>";
+          }).join("");
+        q("saPinCsv").onclick = function () {
+          var rowsOut = [["Circle", "Radius (km)", "PIN code", "District, State", "Coverage"]];
+          list.forEach(function (a, i) { pinLists[i].forEach(function (x) { rowsOut.push([a.name, a.km, x.pin, x.place, x.edge ? "Edge (partly inside)" : "Inside"]); }); });
+          var csv = rowsOut.map(function (r) { return r.map(function (v) { v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(","); }).join("\r\n");
+          var url = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+          var link = document.createElement("a"); link.href = url; link.download = "Service area PIN codes.csv";
+          document.body.appendChild(link); link.click(); link.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+        };
+      }).catch(function () { if (q("saPins")) q("saPins").innerHTML = '<p class="muted">Couldn\'t count the PIN codes right now.</p>'; });
     }
     function addAt(lat, lng, name) {
       list.push({ name: name || "Area " + (list.length + 1), lat: lat, lng: lng, km: 10 });

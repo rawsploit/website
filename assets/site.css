@@ -224,6 +224,11 @@ a { color: var(--ink); }
 .geo-status { margin: 6px 0 0; font-size: 15px; font-weight: 600; min-height: 22px; color: var(--muted); }
 .geo-status.good { color: #1b7a3a; }
 .geo-status.bad { color: var(--danger); }
+.sa-pin-list { margin: 6px 0; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--radius-s); background: #fff; }
+.sa-pin-list summary { cursor: pointer; }
+.sa-pin-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.sa-pin { font: 600 13px var(--body); padding: 3px 8px; border-radius: 999px; background: var(--tint-3); color: var(--ink); }
+.sa-pin.edge { background: #fff3d6; color: #7a5200; }
 .su-code { font: 700 30px var(--body); letter-spacing: .06em; color: var(--ink); text-align: center; margin: 6px 0 10px; }
 .demo-hint { margin-top: 18px; padding: 12px 14px; border: 1px dashed var(--rule-strong); border-radius: var(--radius-s); font-size: 14.5px; color: var(--muted); }
 .demo-hint code { font-family: var(--body); font-weight: 600; color: var(--ink); }
