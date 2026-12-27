@@ -208,6 +208,11 @@ a { color: var(--ink); }
 }
 .field input:focus { border-color: var(--ink); outline: none; box-shadow: 0 0 0 3px var(--tint-3); }
 .form-error { color: var(--danger); font-size: 15px; min-height: 22px; margin: -4px 0 10px; }
+.signup-line { margin: 14px 0 0; text-align: center; font-size: 15px; }
+.su-type { margin-bottom: 16px; }
+.dupe-ask { margin: 6px 0 12px; padding: 12px 14px; border: 1.5px solid #d9a441; background: #fff8e8; border-radius: var(--radius-s); }
+.dupe-ask p { margin: 0 0 10px; }
+.su-code { font: 700 30px var(--body); letter-spacing: .06em; color: var(--ink); text-align: center; margin: 6px 0 10px; }
 .demo-hint { margin-top: 18px; padding: 12px 14px; border: 1px dashed var(--rule-strong); border-radius: var(--radius-s); font-size: 14.5px; color: var(--muted); }
 .demo-hint code { font-family: var(--body); font-weight: 600; color: var(--ink); }
 

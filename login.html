@@ -51,7 +51,45 @@
       </label>
       <p class="form-error" id="error" role="alert"></p>
       <button class="btn btn-ink" id="submit" type="submit" style="width:100%">Sign in</button>
+      <p class="signup-line" id="signupLine" hidden>New customer? <a href="#" id="toSignup">Create an account</a></p>
     </form>
+
+    <!-- a new customer signs up: individual or shop / business -->
+    <form id="signup" novalidate hidden>
+      <p class="muted" style="margin:0 0 10px">Tell us who you are buying as.</p>
+      <div class="switch su-type" role="group" aria-label="Buying as">
+        <button type="button" data-type="individual" aria-pressed="false">Individual</button>
+        <button type="button" data-type="business" aria-pressed="false">Shop / business</button>
+      </div>
+      <div id="suFields" hidden>
+        <label class="field"><span id="suNameLabel">Your name</span><input id="suName" autocomplete="name" maxlength="120"></label>
+        <label class="field" id="suContactWrap" hidden><span>Contact person</span><input id="suContact" autocomplete="name" maxlength="120"></label>
+        <label class="field"><span>Email</span><input id="suEmail" type="email" autocomplete="email" maxlength="120"></label>
+        <label class="field"><span>Phone</span><input id="suPhone" type="tel" autocomplete="tel" inputmode="tel" maxlength="16" placeholder="10-digit mobile number"></label>
+        <label class="field" id="suGstWrap" hidden><span>GST number (GSTIN)</span><input id="suGst" maxlength="15" autocapitalize="characters" placeholder="e.g. 29ABCDE1234F1Z5"></label>
+        <label class="field"><span id="suAddrLabel">Address <small class="muted" style="font-weight:400">(optional)</small></span><textarea id="suAddr" rows="2" maxlength="300"></textarea></label>
+        <label class="field"><span>Choose a password</span><input id="suPw1" type="password" autocomplete="new-password" minlength="8"></label>
+        <label class="field"><span>Type it again</span><input id="suPw2" type="password" autocomplete="new-password"></label>
+        <p class="muted" style="margin:-4px 0 12px;font-size:14px">At least 8 characters.</p>
+      </div>
+      <div class="dupe-ask" id="suDupe" hidden>
+        <p id="suDupeText"></p>
+        <div class="row-actions">
+          <button class="btn btn-ink btn-small" type="button" id="suDupeYes">Yes, a separate account</button>
+          <button class="btn btn-line btn-small" type="button" id="suDupeNo">No</button>
+        </div>
+      </div>
+      <p class="form-error" id="suError" role="alert"></p>
+      <button class="btn btn-ink" id="suSubmit" type="submit" style="width:100%" hidden>Create my account</button>
+      <p class="signup-line"><a href="#" id="toSignin">‹ I already have an account</a></p>
+    </form>
+
+    <div id="suDone" hidden>
+      <p>Your account is ready. Your customer code is</p>
+      <p class="su-code" id="suCode"></p>
+      <p class="muted" id="suDoneNote" style="margin-bottom:18px">You can sign in with this code, or with your email or phone. Keep it handy.</p>
+      <button class="btn btn-ink" id="suGo" type="button" style="width:100%">See the products</button>
+    </div>
 
     <form id="newPw" novalidate hidden>
       <p style="margin:0 0 12px">Welcome! You signed in with a password someone gave you. Please choose your own now. Only you will know it.</p>
@@ -81,7 +119,8 @@
     $("asStaff").setAttribute("aria-pressed", kind === "staff");
     $("asCustomer").setAttribute("aria-pressed", kind === "customer");
     $("title").textContent = kind === "staff" ? "Staff sign in" : "Customer sign in";
-    $("userLabel").textContent = kind === "staff" ? "Username" : "Customer code";
+    $("userLabel").textContent = kind === "staff" ? "Username" : "Customer code, email or phone";
+    $("signupLine").hidden = kind !== "customer" || Suite.isDemo();
     $("error").textContent = "";
     var hint = $("demoHint");
     hint.hidden = !Suite.isDemo();
@@ -152,6 +191,94 @@
       }).catch(function (e2) { err.textContent = e2.message; btn.disabled = false; btn.textContent = "Save my password and continue"; });
     };
   }
+
+  /* ---------- a new customer signs up ---------- */
+  var suType = "";
+  function showSignup(on) {
+    $("form").hidden = on; $("signup").hidden = !on;
+    document.querySelector(".switch").hidden = on;
+    $("title").textContent = on ? "Create your account" : "Customer sign in";
+    $("suError").textContent = ""; $("suDupe").hidden = true;
+    if (on && !suType) document.querySelector(".su-type button").focus();
+  }
+  $("toSignup").onclick = function (e) { e.preventDefault(); showSignup(true); };
+  $("toSignin").onclick = function (e) { e.preventDefault(); showSignup(false); };
+  if (Suite.params.get("signup") === "1" && kind === "customer" && !Suite.isDemo()) showSignup(true);
+
+  document.querySelectorAll(".su-type button").forEach(function (b) {
+    b.onclick = function () {
+      suType = b.dataset.type;
+      document.querySelectorAll(".su-type button").forEach(function (x) { x.setAttribute("aria-pressed", x === b); });
+      var biz = suType === "business";
+      $("suFields").hidden = false; $("suSubmit").hidden = false;
+      $("suNameLabel").textContent = biz ? "Shop or business name" : "Your name";
+      $("suContactWrap").hidden = !biz; $("suGstWrap").hidden = !biz;
+      $("suName").setAttribute("autocomplete", biz ? "organization" : "name");
+      $("suDupe").hidden = true; $("suError").textContent = "";
+      $("suName").focus();
+    };
+  });
+  ["suName", "suContact", "suEmail", "suPhone", "suGst", "suPw1", "suPw2"].forEach(function (id) {
+    $(id).addEventListener("input", function () { $("suError").textContent = ""; $("suDupe").hidden = true; $("suSubmit").hidden = false; });
+  });
+
+  function signupData() {
+    var biz = suType === "business";
+    return { type: suType, name: $("suName").value.trim(), contact: biz ? $("suContact").value.trim() : "",
+             email: $("suEmail").value.trim(), phone: $("suPhone").value.trim(), gstin: biz ? $("suGst").value.replace(/\s/g, "").toUpperCase() : "",
+             address: $("suAddr").value.trim(), password: $("suPw1").value };
+  }
+  function signupCheck(d) {
+    if (!d.type) return "Choose Individual or Shop / business.";
+    if (!d.name) return d.type === "business" ? "Enter the shop or business name." : "Enter your name.";
+    if (d.type === "business" && !d.contact) return "Enter the contact person's name.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(d.email)) return "Enter a valid email address.";
+    if (d.phone.replace(/\D/g, "").length < 10) return "Enter a valid 10-digit phone number.";
+    if (d.type === "business" && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(d.gstin)) return "Enter a valid GST number: 15 characters, like 29ABCDE1234F1Z5.";
+    if (d.password.length < 8) return "Choose a password of at least 8 characters.";
+    if (d.password !== $("suPw2").value) return "The two passwords don't match.";
+    return "";
+  }
+  function sendSignup(confirmSeparate) {
+    var d = signupData(), err = signupCheck(d);
+    if (err) { $("suError").textContent = err; return; }
+    var btn = $("suSubmit"); btn.disabled = true; btn.textContent = "Creating your account…";
+    $("suDupeYes").disabled = true;
+    Suite.api("customerSignup", { customer: d, confirmSeparate: !!confirmSeparate }).then(function (res) {
+      btn.disabled = false; btn.textContent = "Create my account"; $("suDupeYes").disabled = false;
+      if (res && res.duplicate) {
+        $("suDupeText").textContent = res.message;
+        $("suDupe").hidden = false; btn.hidden = true;
+        return;
+      }
+      if (!res || !res.ok) { $("suError").textContent = (res && res.message) || "Couldn't create the account. Try again."; return; }
+      $("signup").hidden = true; $("suDone").hidden = false;
+      $("title").textContent = res.pending ? "Thank you" : "Welcome!";
+      $("suCode").textContent = res.code;
+      if (res.pending) {
+        $("suDoneNote").textContent = "The company will check your details and switch your account on. Then sign in with this code, or with your email or phone.";
+        $("suGo").textContent = "Back to sign in";
+        $("suGo").onclick = function () { location.replace(Suite.link("login.html", { as: "customer" })); };
+        return;
+      }
+      var sess = { client: Suite.clientId(), kind: "customer", user: res.user, name: res.name, role: res.role, token: res.token, expires: res.expires };
+      Suite.setSession(sess);
+      $("suGo").onclick = function () { location.replace(after(sess)); };
+    }).catch(function () {
+      btn.disabled = false; btn.textContent = "Create my account"; $("suDupeYes").disabled = false;
+      $("suError").textContent = "Couldn't reach the company. Check your connection and try again.";
+    });
+  }
+  $("signup").addEventListener("submit", function (e) { e.preventDefault(); sendSignup(false); });
+  $("suDupeYes").onclick = function () { sendSignup(true); };
+  $("suDupeNo").onclick = function () {
+    $("suDupe").hidden = true;
+    showSignup(false);
+    var d = signupData();
+    $("username").value = d.email || d.phone;
+    $("error").textContent = "Sign in to your existing account. Forgot the password? Ask the company to reset it.";
+    $("password").focus();
+  };
 
   render();
 
