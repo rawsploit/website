@@ -233,7 +233,6 @@
     });
   };
   $("toSignin").onclick = function (e) { e.preventDefault(); showSignup(false); };
-  if (Suite.params.get("signup") === "1" && kind === "customer" && !Suite.isDemo()) showSignup(true);
 
   document.querySelectorAll(".su-type button").forEach(function (b) {
     b.onclick = function () {
@@ -440,6 +439,7 @@
   };
 
   render();
+  if (Suite.params.get("signup") === "1" && kind === "customer" && !Suite.isDemo()) showSignup(true);
 
   /* A real company that hasn't been set up yet: point to setup. */
   if (!Suite.isDemo()) {
