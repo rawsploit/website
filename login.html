@@ -82,6 +82,8 @@
         </div>
         <label class="field"><span>PIN code</span><input id="suPin" inputmode="numeric" maxlength="6" placeholder="Filled in from your location"></label>
         <label class="field"><span id="suAddrLabel">Address <small class="muted" style="font-weight:400">(optional)</small></span><textarea id="suAddr" rows="2" maxlength="300"></textarea></label>
+        <!-- people never see this; form-filling bots do, and fill it -->
+        <div class="hp-field" aria-hidden="true"><label>Website<input id="suWebsite" tabindex="-1" autocomplete="off"></label></div>
         <label class="field"><span>Choose a password</span><input id="suPw1" type="password" autocomplete="new-password" minlength="8"></label>
         <label class="field"><span>Type it again</span><input id="suPw2" type="password" autocomplete="new-password"></label>
         <p class="muted" style="margin:-4px 0 12px;font-size:14px">At least 8 characters.</p>
@@ -92,6 +94,11 @@
           <button class="btn btn-ink btn-small" type="button" id="suDupeYes">Yes, a separate account</button>
           <button class="btn btn-line btn-small" type="button" id="suDupeNo">No</button>
         </div>
+      </div>
+      <div class="otp-ask" id="suOtp" hidden>
+        <p id="suOtpText"></p>
+        <label class="field"><span>Code from the email</span><input id="suOtpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits"></label>
+        <p class="muted" style="margin:-4px 0 0;font-size:14px">Not there? Check spam, or <a href="#" id="suOtpResend">send a new code</a><span id="suOtpWait"></span>.</p>
       </div>
       <p class="form-error" id="suError" role="alert"></p>
       <button class="btn btn-ink" id="suSubmit" type="submit" style="width:100%" hidden>Create my account</button>
@@ -319,7 +326,8 @@
     return { type: suType, name: $("suName").value.trim(), contact: biz ? $("suContact").value.trim() : "",
              email: $("suEmail").value.trim(), phone: $("suPhone").value.trim(), gstin: biz ? $("suGst").value.replace(/\s/g, "").toUpperCase() : "",
              address: $("suAddr").value.trim(), password: $("suPw1").value,
-             lat: here ? here.lat : "", lng: here ? here.lng : "", pincode: $("suPin").value.trim() };
+             lat: here ? here.lat : "", lng: here ? here.lng : "", pincode: $("suPin").value.trim(),
+             website: $("suWebsite").value };
   }
   function signupCheck(d) {
     if (!d.type) return "Choose Individual or Shop / business.";
@@ -335,15 +343,51 @@
     if (d.password !== $("suPw2").value) return "The two passwords don't match.";
     return "";
   }
-  function sendSignup(confirmSeparate) {
+  /* the email is confirmed with a one-time code: the first press sends it, the second (with the code) makes the account */
+  var separate = false, otpEmail = "", otpTimer = null;
+  function otpShown() { return !$("suOtp").hidden && otpEmail === signupData().email; }
+  function otpCountdown(sec) {
+    clearInterval(otpTimer);
+    var link = $("suOtpResend"), w = $("suOtpWait"), left = sec;
+    function tick() {
+      if (left <= 0) { clearInterval(otpTimer); link.style.pointerEvents = ""; link.style.opacity = ""; w.textContent = ""; return; }
+      link.style.pointerEvents = "none"; link.style.opacity = ".5"; w.textContent = " (in " + left + " s)"; left--;
+    }
+    tick(); otpTimer = setInterval(tick, 1000);
+  }
+  $("suEmail").addEventListener("input", function () { if (!$("suOtp").hidden) { $("suOtp").hidden = true; $("suOtpCode").value = ""; $("suSubmit").textContent = "Create my account"; } });
+  $("suOtpCode").addEventListener("input", function () { this.value = this.value.replace(/\D/g, "").slice(0, 6); $("suError").textContent = ""; });
+  $("suOtpResend").onclick = function (e) { e.preventDefault(); sendSignup(separate, true); };
+
+  function sendSignup(confirmSeparate, resend) {
+    separate = !!confirmSeparate || separate;
     var d = signupData(), err = signupCheck(d);
     if (err) { $("suError").textContent = err; return; }
-    var btn = $("suSubmit"); btn.disabled = true; btn.textContent = "Creating your account…";
+    var code = otpShown() && !resend ? $("suOtpCode").value.trim() : "";
+    if (otpShown() && !resend && code.length !== 6) { $("suError").textContent = "Enter the 6-digit code from the email."; $("suOtpCode").focus(); return; }
+    var btn = $("suSubmit"); btn.disabled = true; btn.textContent = code ? "Checking the code…" : "Please wait…";
     $("suDupeYes").disabled = true;
-    Suite.api("customerSignup", { customer: d, confirmSeparate: !!confirmSeparate }).then(function (res) {
-      btn.disabled = false; btn.textContent = "Create my account"; $("suDupeYes").disabled = false;
+    Suite.api("customerSignup", { customer: d, confirmSeparate: separate, otp: code, resend: !!resend }).then(function (res) {
+      btn.disabled = false; btn.textContent = otpShown() ? "Confirm and create my account" : "Create my account"; $("suDupeYes").disabled = false;
+      if (res && res.otp) {
+        $("suDupe").hidden = true; btn.hidden = false;
+        if (res.sent) {
+          otpEmail = d.email;
+          $("suOtp").hidden = false; $("suOtpText").textContent = res.message;
+          $("suOtpCode").value = ""; $("suOtpCode").focus();
+          btn.textContent = "Confirm and create my account";
+          otpCountdown(60);
+          $("suError").textContent = "";
+        } else {
+          $("suError").textContent = res.message;
+          if (res.wait) otpCountdown(res.wait);
+          if (res.wrong) { $("suOtpCode").select(); }
+        }
+        return;
+      }
       if (res && res.duplicate) {
         $("suDupeText").textContent = res.message;
+        separate = false;
         $("suDupe").hidden = false; btn.hidden = true;
         return;
       }
