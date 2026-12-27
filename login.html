@@ -16,6 +16,7 @@
 <script src="assets/config.js"></script>
 <script src="assets/site.js"></script>
 <script src="assets/install.js"></script>
+<script src="assets/map.js"></script>
 </head>
 <body class="login-page">
 
@@ -67,6 +68,18 @@
         <label class="field"><span>Email</span><input id="suEmail" type="email" autocomplete="email" maxlength="120"></label>
         <label class="field"><span>Phone</span><input id="suPhone" type="tel" autocomplete="tel" inputmode="tel" maxlength="16" placeholder="10-digit mobile number"></label>
         <label class="field" id="suGstWrap" hidden><span>GST number (GSTIN)</span><input id="suGst" maxlength="15" autocapitalize="characters" placeholder="e.g. 29ABCDE1234F1Z5"></label>
+        <div class="field">
+          <span>Your location</span>
+          <p class="muted geo-help">Search your area, tap <b>Use my location</b>, or tap the map. Drag the pin to your exact spot.</p>
+          <div class="geo-search">
+            <input id="suFind" placeholder="Search a place, street or PIN code" autocomplete="off">
+            <button class="btn btn-line btn-small" type="button" id="suFindBtn">Find</button>
+          </div>
+          <div class="geo-results" id="suFindList" hidden></div>
+          <button class="btn btn-line btn-small geo-me" type="button" id="suMe">◎ Use my location</button>
+          <div class="geo-map" id="suMap"></div>
+          <p class="geo-status" id="suGeo"></p>
+        </div>
         <label class="field"><span id="suAddrLabel">Address <small class="muted" style="font-weight:400">(optional)</small></span><textarea id="suAddr" rows="2" maxlength="300"></textarea></label>
         <label class="field"><span>Choose a password</span><input id="suPw1" type="password" autocomplete="new-password" minlength="8"></label>
         <label class="field"><span>Type it again</span><input id="suPw2" type="password" autocomplete="new-password"></label>
@@ -201,7 +214,13 @@
     $("suError").textContent = ""; $("suDupe").hidden = true;
     if (on && !suType) document.querySelector(".su-type button").focus();
   }
-  $("toSignup").onclick = function (e) { e.preventDefault(); showSignup(true); };
+  $("toSignup").onclick = function (e) {
+    e.preventDefault();
+    loadInfo().then(function (i) {
+      if (i.mode === "off") { $("error").textContent = "New accounts are made by the company. Please contact them."; return; }
+      showSignup(true);
+    });
+  };
   $("toSignin").onclick = function (e) { e.preventDefault(); showSignup(false); };
   if (Suite.params.get("signup") === "1" && kind === "customer" && !Suite.isDemo()) showSignup(true);
 
@@ -216,8 +235,72 @@
       $("suName").setAttribute("autocomplete", biz ? "organization" : "name");
       $("suDupe").hidden = true; $("suError").textContent = "";
       $("suName").focus();
+      openMap();
     };
   });
+
+  /* ---------- the map: where the customer is, and whether the company delivers there ---------- */
+  var info = null, map = null, pin = null, here = null;
+  function loadInfo() {
+    if (info) return Promise.resolve(info);
+    return Suite.api("signupInfo").then(function (r) { info = r && r.ok ? r : { areas: [], mode: "open" }; return info; })
+      .catch(function () { info = null; return { areas: [], mode: "open" }; });
+  }
+  function geoMsg(text, kind) { var g = $("suGeo"); g.textContent = text; g.className = "geo-status" + (kind ? " " + kind : ""); }
+  function openMap() {
+    if (map) { setTimeout(function () { map.invalidateSize(); }, 50); return; }
+    geoMsg("Loading the map…");
+    Promise.all([CPMap.load(), loadInfo()]).then(function (all) {
+      var L = all[0], areas = all[1].areas || [];
+      map = CPMap.make($("suMap"), { scroll: false });
+      if (areas.length) {
+        var group = L.featureGroup(areas.map(function (a) {
+          return L.circle([a.lat, a.lng], { radius: a.km * 1000, color: "#0f6b67", weight: 1.5, fillOpacity: 0.08 }).bindTooltip(a.name || "We deliver here");
+        })).addTo(map);
+        map.fitBounds(group.getBounds(), { padding: [10, 10] });
+      }
+      map.on("click", function (e) { setPin(e.latlng.lat, e.latlng.lng, true); });
+      geoMsg(areas.length ? "The shaded circles are where we deliver. Mark your location." : "Mark your location on the map.");
+      setTimeout(function () { map.invalidateSize(); }, 50);
+    }).catch(function (e) { geoMsg(e.message, "bad"); });
+  }
+  function setPin(lat, lng, fillAddress) {
+    if (!map) return;
+    var L = window.L;
+    if (!pin) {
+      pin = L.marker([lat, lng], { draggable: true }).addTo(map);
+      pin.on("dragend", function () { var p = pin.getLatLng(); setPin(p.lat, p.lng, true); });
+    } else pin.setLatLng([lat, lng]);
+    var area = CPMap.areaFor((info && info.areas) || [], { lat: lat, lng: lng });
+    here = { lat: lat, lng: lng, ok: !!area };
+    if (area) geoMsg("✓ We deliver here" + (area.name ? " (" + area.name + ")" : "") + ".", "good");
+    else geoMsg("Sorry, we don't service this area yet.", "bad");
+    $("suError").textContent = "";
+    if (fillAddress && !$("suAddr").value.trim()) CPMap.reverse(lat, lng).then(function (a) { if (a && !$("suAddr").value.trim()) $("suAddr").value = a; });
+  }
+  function find() {
+    var q = $("suFind").value, list = $("suFindList");
+    if (q.trim().length < 3) return;
+    list.hidden = false; list.innerHTML = '<p class="muted">Searching…</p>';
+    CPMap.search(q).then(function (res) {
+      if (!res.length) { list.innerHTML = '<p class="muted">Nothing found. Try a nearby landmark or the PIN code, or tap the map.</p>'; return; }
+      list.innerHTML = res.map(function (r, i) { return '<button type="button" data-i="' + i + '">' + Suite.esc(r.label) + "</button>"; }).join("");
+      list.querySelectorAll("button").forEach(function (b) {
+        b.onclick = function () { var r = res[b.dataset.i]; list.hidden = true; map.setView([r.lat, r.lng], 16); setPin(r.lat, r.lng, true); };
+      });
+    }).catch(function () { list.innerHTML = '<p class="muted">Search isn\'t working right now. Tap the map instead.</p>'; });
+  }
+  $("suFindBtn").onclick = find;
+  $("suFind").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); find(); } });
+  $("suMe").onclick = function () {
+    if (!navigator.geolocation) { geoMsg("This browser can't share your location. Search or tap the map.", "bad"); return; }
+    geoMsg("Finding you…");
+    navigator.geolocation.getCurrentPosition(function (p) {
+      map.setView([p.coords.latitude, p.coords.longitude], 16);
+      setPin(p.coords.latitude, p.coords.longitude, true);
+    }, function () { geoMsg("Couldn't get your location. Allow location for this site, or search or tap the map.", "bad"); },
+    { enableHighAccuracy: true, timeout: 15000 });
+  };
   ["suName", "suContact", "suEmail", "suPhone", "suGst", "suPw1", "suPw2"].forEach(function (id) {
     $(id).addEventListener("input", function () { $("suError").textContent = ""; $("suDupe").hidden = true; $("suSubmit").hidden = false; });
   });
@@ -226,7 +309,8 @@
     var biz = suType === "business";
     return { type: suType, name: $("suName").value.trim(), contact: biz ? $("suContact").value.trim() : "",
              email: $("suEmail").value.trim(), phone: $("suPhone").value.trim(), gstin: biz ? $("suGst").value.replace(/\s/g, "").toUpperCase() : "",
-             address: $("suAddr").value.trim(), password: $("suPw1").value };
+             address: $("suAddr").value.trim(), password: $("suPw1").value,
+             lat: here ? here.lat : "", lng: here ? here.lng : "" };
   }
   function signupCheck(d) {
     if (!d.type) return "Choose Individual or Shop / business.";
@@ -235,6 +319,8 @@
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(d.email)) return "Enter a valid email address.";
     if (d.phone.replace(/\D/g, "").length < 10) return "Enter a valid 10-digit phone number.";
     if (d.type === "business" && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(d.gstin)) return "Enter a valid GST number: 15 characters, like 29ABCDE1234F1Z5.";
+    if (!here) return "Mark your location on the map.";
+    if (!here.ok) return "Sorry, we don't service this area yet.";
     if (d.password.length < 8) return "Choose a password of at least 8 characters.";
     if (d.password !== $("suPw2").value) return "The two passwords don't match.";
     return "";
@@ -251,6 +337,7 @@
         $("suDupe").hidden = false; btn.hidden = true;
         return;
       }
+      if (res && res.outside) { here.ok = false; geoMsg(res.message, "bad"); $("suError").textContent = res.message; return; }
       if (!res || !res.ok) { $("suError").textContent = (res && res.message) || "Couldn't create the account. Try again."; return; }
       $("signup").hidden = true; $("suDone").hidden = false;
       $("title").textContent = res.pending ? "Thank you" : "Welcome!";

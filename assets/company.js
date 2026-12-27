@@ -20,8 +20,10 @@
     { id: "distributors", name: "Distributors" },
     { id: "products", name: "Products" },
     { id: "accounts", name: "Accounts" },
-    { id: "brand", name: "Brand" }
+    { id: "brand", name: "Brand" },
+    { id: "service", name: "Service area" }
   ];
+  var AREAS = null;        // delivery circles (customers' sign-up checks their location against these)
   var BRAND = null;        // logo, colour and pattern (admins only)
   var STATES = ["Andaman and Nicobar Islands", "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chandigarh",
     "Chhattisgarh", "Dadra and Nagar Haveli and Daman and Diu", "Delhi", "Goa", "Gujarat", "Haryana", "Himachal Pradesh",
@@ -55,7 +57,11 @@
     root.innerHTML = '<div class="view">' + (Suite.isDemo() ? '<p class="demo-hint" style="margin:0 0 18px">Demo company: try every step; nothing is saved.</p>' : "") +
       '<p class="muted" style="margin:0 0 14px">Fill this in once. Every module reads it: plants and their places, routes and vans, distributors and products.</p>' +
       '<div class="wiz-steps" id="wizSteps"></div><div id="wizBody"><p class="muted">Loading…</p></div></div>';
-    call("profile").then(keep).then(function () { paint(root); })
+    call("profile").then(keep).then(function () {
+      // the service-area tick is known before its step is opened
+      if (AREAS === null) call("serviceAreas", {}).then(function (r) { AREAS = r.areas || []; var b = root.querySelector("#wizSteps"); if (b && step !== "service") paint(root); }).catch(function () {});
+      paint(root);
+    })
       .catch(function (e) { var b = root.querySelector("#wizBody"); if (b) b.innerHTML = '<p class="form-error">' + esc(e.message) + "</p>"; });   // page may have been left already
   }
 
@@ -67,6 +73,7 @@
     if (id === "distributors") return P.distributors.length > 0;
     if (id === "products") return P.products.some(function (p) { return p.active; });
     if (id === "accounts") { var acc = ACC || {}; return acc.source === "books" ? !!ACC : !!(acc.linked && acc.lastSync); }
+    if (id === "service") return !!(AREAS && AREAS.length);
     if (id === "brand") { var b = (BRAND && BRAND.brand) || Suite.brandCached(); return !!(b.logo || b.accent || (b.look && b.look.side)); }
     return false;
   }
@@ -79,7 +86,7 @@
     }).join("");
     bar.querySelectorAll("[data-step]").forEach(function (b) { b.onclick = function () { step = b.dataset.step; paint(root); }; });
     var body = root.querySelector("#wizBody");
-    ({ company: stepCompany, plants: stepPlants, routes: stepRoutes, distributors: stepDistributors, products: stepProducts, accounts: stepAccounts, brand: stepBrand })[step](body, root);
+    ({ company: stepCompany, plants: stepPlants, routes: stepRoutes, distributors: stepDistributors, products: stepProducts, accounts: stepAccounts, brand: stepBrand, service: stepService })[step](body, root);
   }
   function nextStep(root) {
     var i = STEPS.map(function (s) { return s.id; }).indexOf(step);
@@ -125,6 +132,92 @@
       call("saveCompanyProfile", { company: data }).then(function (r) { P.company = r.company; nextStep(root); })
         .catch(function (e2) { err.textContent = e2.message; });
     };
+  }
+
+  /* ---------------- 8. service area: circles on a map ----------------
+     A centre (factory, depot, town) and a radius in km each. A customer signing up must mark a location inside one. */
+  function stepService(body, root) {
+    if (AREAS === null) {
+      body.innerHTML = '<p class="muted">Loading…</p>';
+      call("serviceAreas", {}).then(function (r) { AREAS = r.areas || []; stepService(body, root); })
+        .catch(function (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + "</p>"; });
+      return;
+    }
+    var list = AREAS.map(function (a) { return { name: a.name, lat: a.lat, lng: a.lng, km: a.km }; });
+    var adding = false, map = null, layers = [];
+    body.innerHTML = '<div class="panel"><h3>8. Service area</h3>' +
+      '<p class="muted" style="margin:0 0 12px">Where you deliver. Add a circle for each place you serve: its centre and how far around it. ' +
+      'New customers signing up on your website mark their location on a map; outside every circle they see <i>"Sorry, we don\'t service this area yet."</i> ' +
+      'With no circles, customers anywhere can sign up.</p>' +
+      '<div class="geo-search" style="max-width:520px;margin-bottom:6px"><input id="saFind" placeholder="Find a place to centre a circle on"><button class="btn btn-line btn-small" type="button" id="saFindBtn">Find</button></div>' +
+      '<div class="geo-results" id="saFindList" hidden style="max-width:520px"></div>' +
+      '<div class="row-actions" style="margin:8px 0"><button class="btn btn-ink btn-small" type="button" id="saAdd">+ Add a circle</button><span class="muted" id="saHint"></span></div>' +
+      '<div class="geo-map" id="saMap" style="height:380px"></div>' +
+      '<table class="tbl" style="margin-top:12px"><thead><tr><th>Name</th><th style="width:150px">Radius (km)</th><th style="width:200px">Centre</th><th style="width:90px"></th></tr></thead><tbody id="saRows"></tbody></table>' +
+      '<p class="form-error" role="alert" id="saErr"></p><p class="muted" id="saOk"></p>' +
+      '<div class="row-actions"><button class="btn btn-ink" type="button" id="saSave">Save service area</button></div></div>';
+    var q = function (id) { return body.querySelector("#" + id); };
+
+    function draw() {
+      var L = window.L;
+      layers.forEach(function (l) { map.removeLayer(l); }); layers = [];
+      list.forEach(function (a, i) {
+        var c = L.circle([a.lat, a.lng], { radius: a.km * 1000, color: "#0f6b67", weight: 2, fillOpacity: 0.1 }).addTo(map).bindTooltip(a.name);
+        var m = L.marker([a.lat, a.lng], { draggable: true, title: "Drag to move " + a.name }).addTo(map);
+        m.on("drag", function () { var p = m.getLatLng(); c.setLatLng(p); });
+        m.on("dragend", function () { var p = m.getLatLng(); a.lat = p.lat; a.lng = p.lng; rows(); });
+        layers.push(c, m);
+      });
+    }
+    function rows() {
+      q("saRows").innerHTML = list.length ? list.map(function (a, i) {
+        return '<tr><td><input data-n="' + i + '" value="' + esc(a.name) + '" maxlength="60"></td>' +
+          '<td><input data-k="' + i + '" type="number" min="0.2" max="500" step="0.5" value="' + a.km + '"></td>' +
+          '<td class="muted">' + a.lat.toFixed(4) + ", " + a.lng.toFixed(4) + '</td><td><button class="btn btn-line btn-small" type="button" data-x="' + i + '">Remove</button></td></tr>';
+      }).join("") : '<tr><td colspan="4" class="muted">No circles yet: customers anywhere can sign up. Press <b>+ Add a circle</b>, then tap the map.</td></tr>';
+      q("saRows").querySelectorAll("[data-n]").forEach(function (inp) { inp.oninput = function () { list[inp.dataset.n].name = inp.value; }; inp.onchange = draw; });
+      q("saRows").querySelectorAll("[data-k]").forEach(function (inp) { inp.oninput = function () { var v = Number(inp.value); if (v > 0) { list[inp.dataset.k].km = v; draw(); } }; });
+      q("saRows").querySelectorAll("[data-x]").forEach(function (b) { b.onclick = function () { list.splice(Number(b.dataset.x), 1); draw(); rows(); }; });
+      q("saOk").textContent = "";
+    }
+    function addAt(lat, lng, name) {
+      list.push({ name: name || "Area " + (list.length + 1), lat: lat, lng: lng, km: 10 });
+      adding = false; q("saHint").textContent = "Drag the pin to move it; change the radius below.";
+      draw(); rows();
+    }
+    q("saAdd").onclick = function () { adding = true; q("saHint").textContent = "Tap the map where the circle's centre should be."; };
+    function find() {
+      var box = q("saFindList");
+      box.hidden = false; box.innerHTML = '<p class="muted">Searching…</p>';
+      CPMap.search(q("saFind").value).then(function (res) {
+        if (!res.length) { box.innerHTML = '<p class="muted">Nothing found. Try a town or PIN code.</p>'; return; }
+        box.innerHTML = res.map(function (r, i) { return '<button type="button" data-i="' + i + '">' + esc(r.label) + "</button>"; }).join("");
+        box.querySelectorAll("button").forEach(function (b) {
+          b.onclick = function () { var r = res[b.dataset.i]; box.hidden = true; map.setView([r.lat, r.lng], 11); addAt(r.lat, r.lng, String(r.label).split(",")[0]); };
+        });
+      }).catch(function () { box.innerHTML = '<p class="muted">Search isn\'t working right now. Tap the map instead.</p>'; });
+    }
+    q("saFindBtn").onclick = find;
+    q("saFind").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); find(); } });
+    q("saSave").onclick = function () {
+      var btn = this, err = q("saErr"); err.textContent = ""; btn.disabled = true;
+      call("saveServiceAreas", { areas: list }).then(function (r) {
+        AREAS = r.areas; list = AREAS.map(function (a) { return { name: a.name, lat: a.lat, lng: a.lng, km: a.km }; });
+        btn.disabled = false; draw(); rows(); paint(root);
+        var ok = body.querySelector("#saOk");
+        if (ok) flash(ok, AREAS.length ? "Saved. New customers must be inside " + (AREAS.length === 1 ? "this circle." : "one of these " + AREAS.length + " circles.") : "Saved. No circles: customers anywhere can sign up.");
+      }).catch(function (e) { btn.disabled = false; err.textContent = e.message; });
+    };
+
+    rows();
+    CPMap.load().then(function (L) {
+      var el = q("saMap"); if (!el) return;
+      map = CPMap.make(el, { scroll: true });
+      if (list.length) map.fitBounds(L.featureGroup(list.map(function (a) { return L.circle([a.lat, a.lng], { radius: a.km * 1000 }); })).getBounds(), { padding: [20, 20] });
+      map.on("click", function (e) { if (adding) addAt(e.latlng.lat, e.latlng.lng); });
+      draw();
+      setTimeout(function () { map.invalidateSize(); }, 50);
+    }).catch(function (e) { q("saMap").innerHTML = '<p class="form-error" style="padding:12px">' + esc(e.message) + "</p>"; });
   }
 
   /* ---------------- 2. plants and their places ---------------- */
@@ -557,6 +650,8 @@
     function out(extra) { return Object.assign({ ok: true }, JSON.parse(JSON.stringify(d)), extra || {}); }
     function call(action, p) {
       if (action === "profile") return out();
+      if (action === "serviceAreas") return { ok: true, areas: d.areas || [] };
+      if (action === "saveServiceAreas") { d.areas = (p.areas || []).map(function (x) { return { name: x.name || "Area", lat: x.lat, lng: x.lng, km: Number(x.km) || 10 }; }); return { ok: true, areas: d.areas }; }
       if (action === "saveCompanyProfile") { d.company = Object.assign({}, d.company, p.company); return { ok: true, company: d.company }; }
       if (action === "savePlants") {
         var names = {};

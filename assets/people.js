@@ -216,6 +216,7 @@
           (c.contact ? '<br><span class="muted">' + esc(c.contact) + "</span>" : "") +
           (c.sameAs ? '<br><span class="muted" title="Same email, phone or GST number as these records">Same details as ' + esc(c.sameAs) + "</span>" : "") +
           "</td><td>" + esc(c.phone || "") + (c.email ? "<br>" + esc(c.email) : "") + (c.gstin ? '<br><span class="muted">GSTIN ' + esc(c.gstin) + "</span>" : "") +
+          (c.lat != null && c.lng != null ? '<br><a href="https://www.openstreetmap.org/?mlat=' + c.lat + "&mlon=" + c.lng + "#map=17/" + c.lat + "/" + c.lng + '" target="_blank" rel="noopener">Location on map</a>' : "") +
           "</td><td>" + (c.status === "active" ? '<span class="status live">Active</span>' : c.status === "pending" ? '<span class="status soon">Waiting for approval</span>' : '<span class="status soon">Off</span>') + "</td><td>" + when(c.lastLogin) +
           '</td><td><button class="btn btn-line btn-small" type="button" data-edit="' + esc(c.code) + '">Edit</button></td></tr>';
       });
