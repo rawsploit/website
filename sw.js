@@ -1,7 +1,7 @@
 /* Service worker: makes the site installable, keeps the app shell
    available offline, and shows a "No signal" page when offline.
    Bump VERSION whenever the shell files change. */
-const VERSION = "suite-v86";
+const VERSION = "suite-v87";
 const SHELL = [
   "./", "index.html", "login.html", "portal.html", "catalog.html", "setup.html", "offline.html", "billing.html", "invoice.html", "store.html",
   "assets/site.css", "assets/site.js", "assets/config.js", "assets/people.js", "assets/company.js", "assets/catalog-admin.js", "assets/storefront-admin.js", "assets/billing.js", "assets/sales-desk.js", "assets/tally-books.js", "assets/xlsx.js", "assets/qr.js", "assets/install.js", "assets/map.js",
@@ -35,7 +35,22 @@ self.addEventListener("fetch", function (e) {
     return;
   }
 
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then(function (hit) {   // files: cached first, refreshed in the background
+  // scripts and styles: fresh when online (so a page never pairs with last version's styles), the saved copy
+  // when offline or if the network takes more than 3 seconds (Billing must open fast on weak signal)
+  if (/\.(js|css)$/.test(url.pathname)) {
+    e.respondWith(caches.match(req, { ignoreSearch: true }).then(function (hit) {
+      const net = fetch(req).then(function (res) {
+        if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(function (c) { c.put(req, copy); }); }
+        return res;
+      });
+      if (!hit) return net;
+      const slow = new Promise(function (ok) { setTimeout(function () { ok(hit); }, 3000); });
+      return Promise.race([net.catch(function () { return hit; }), slow]);
+    }));
+    return;
+  }
+
+  e.respondWith(caches.match(req, { ignoreSearch: true }).then(function (hit) {   // images and the rest: cached first, refreshed in the background
     const net = fetch(req).then(function (res) {
       const copy = res.clone();
       caches.open(VERSION).then(function (c) { c.put(req, copy); });
