@@ -229,6 +229,8 @@ a { color: var(--ink); }
 .sa-pin-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
 .sa-pin { font: 600 13px var(--body); padding: 3px 8px; border-radius: 999px; background: var(--tint-3); color: var(--ink); }
 .sa-pin.edge { background: #fff3d6; color: #7a5200; }
+.check-line { display: flex; gap: 8px; align-items: center; margin: -6px 0 16px; font-size: 15px; cursor: pointer; }
+.check-line input { width: 18px; height: 18px; }
 .hp-field { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 .otp-ask { margin: 6px 0 12px; padding: 12px 14px; border: 1.5px solid var(--ink); background: var(--tint-3); border-radius: var(--radius-s); }
 .otp-ask p:first-child { margin: 0 0 10px; font-weight: 600; }

@@ -217,6 +217,9 @@
           (c.sameAs ? '<br><span class="muted" title="Same email, phone or GST number as these records">Same details as ' + esc(c.sameAs) + "</span>" : "") +
           "</td><td>" + esc(c.phone || "") + (c.email ? "<br>" + esc(c.email) : "") + (c.gstin ? '<br><span class="muted">GSTIN ' + esc(c.gstin) + "</span>" : "") +
           (c.pincode ? '<br><span class="muted">PIN ' + esc(c.pincode) + "</span>" : "") +
+          (/^\d{4}-\d{2}-\d{2}$/.test(c.dob || "") ? '<br><span class="muted">Birthday ' + Number(c.dob.slice(8, 10)) + " " +
+            ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(c.dob.slice(5, 7)) - 1] +
+            (c.wishes ? " · wishes on" : " · no wishes") + "</span>" : "") +
           (c.lat != null && c.lng != null ? '<br><a href="https://www.openstreetmap.org/?mlat=' + c.lat + "&mlon=" + c.lng + "#map=17/" + c.lat + "/" + c.lng + '" target="_blank" rel="noopener">Location on map</a>' : "") +
           "</td><td>" + (c.status === "active" ? '<span class="status live">Active</span>' : c.status === "pending" ? '<span class="status soon">Waiting for approval</span>' : '<span class="status soon">Off</span>') + "</td><td>" + when(c.lastLogin) +
           '</td><td><button class="btn btn-line btn-small" type="button" data-edit="' + esc(c.code) + '">Edit</button></td></tr>';

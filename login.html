@@ -65,6 +65,8 @@
       <div id="suFields" hidden>
         <label class="field"><span id="suNameLabel">Your name</span><input id="suName" autocomplete="name" maxlength="120"></label>
         <label class="field" id="suContactWrap" hidden><span>Contact person</span><input id="suContact" autocomplete="name" maxlength="120"></label>
+        <label class="field"><span id="suDobLabel">Date of birth</span><input id="suDob" type="date" autocomplete="bday"></label>
+        <label class="check-line"><input type="checkbox" id="suWishes"> <span id="suWishesText">Send me birthday wishes</span></label>
         <label class="field"><span>Email</span><input id="suEmail" type="email" autocomplete="email" maxlength="120"></label>
         <label class="field"><span>Phone</span><input id="suPhone" type="tel" autocomplete="tel" inputmode="tel" maxlength="16" placeholder="10-digit mobile number"></label>
         <label class="field" id="suGstWrap" hidden><span>GST number (GSTIN)</span><input id="suGst" maxlength="15" autocapitalize="characters" placeholder="e.g. 29ABCDE1234F1Z5"></label>
@@ -98,6 +100,7 @@
       <div class="otp-ask" id="suOtp" hidden>
         <p id="suOtpText"></p>
         <label class="field"><span>Code from the email</span><input id="suOtpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits"></label>
+        <label class="field"><span id="suDob2Label">Confirm your date of birth</span><input id="suDob2" type="date" autocomplete="off"></label>
         <p class="muted" style="margin:-4px 0 0;font-size:14px">Not there? Check spam, or <a href="#" id="suOtpResend">send a new code</a><span id="suOtpWait"></span>.</p>
       </div>
       <p class="form-error" id="suError" role="alert"></p>
@@ -241,11 +244,20 @@
       $("suNameLabel").textContent = biz ? "Shop or business name" : "Your name";
       $("suContactWrap").hidden = !biz; $("suGstWrap").hidden = !biz;
       $("suName").setAttribute("autocomplete", biz ? "organization" : "name");
+      $("suDobLabel").textContent = biz ? "Contact person's date of birth" : "Your date of birth";
+      $("suDob2Label").textContent = biz ? "Confirm the contact person's date of birth" : "Confirm your date of birth";
+      $("suWishesText").textContent = biz ? "Send the contact person birthday wishes" : "Send me birthday wishes";
       $("suDupe").hidden = true; $("suError").textContent = "";
       $("suName").focus();
       openMap();
     };
   });
+
+  (function () {   // the latest date someone 18 today could be born on
+    var t = new Date(); t.setFullYear(t.getFullYear() - 18);
+    var max = t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0");
+    $("suDob").max = max; $("suDob2").max = max; $("suDob").min = $("suDob2").min = (t.getFullYear() - 92) + "-01-01";
+  })();
 
   /* ---------- the map: where the customer is, and whether the company delivers there ---------- */
   var info = null, map = null, pin = null, here = null;
@@ -317,7 +329,7 @@
     { enableHighAccuracy: true, timeout: 15000 });
   };
   $("suPin").addEventListener("input", function () { this.value = this.value.replace(/\D/g, "").slice(0, 6); this.dataset.typed = this.value ? "1" : ""; });
-  ["suName", "suContact", "suEmail", "suPhone", "suGst", "suPin", "suPw1", "suPw2"].forEach(function (id) {
+  ["suName", "suContact", "suEmail", "suPhone", "suGst", "suPin", "suDob", "suPw1", "suPw2"].forEach(function (id) {
     $(id).addEventListener("input", function () { $("suError").textContent = ""; $("suDupe").hidden = true; $("suSubmit").hidden = false; });
   });
 
@@ -327,7 +339,7 @@
              email: $("suEmail").value.trim(), phone: $("suPhone").value.trim(), gstin: biz ? $("suGst").value.replace(/\s/g, "").toUpperCase() : "",
              address: $("suAddr").value.trim(), password: $("suPw1").value,
              lat: here ? here.lat : "", lng: here ? here.lng : "", pincode: $("suPin").value.trim(),
-             website: $("suWebsite").value };
+             website: $("suWebsite").value, dob: $("suDob").value, wishes: $("suWishes").checked };
   }
   function signupCheck(d) {
     if (!d.type) return "Choose Individual or Shop / business.";
@@ -339,6 +351,8 @@
     if (!here) return "Mark your location on the map.";
     if (!here.ok) return "Sorry, we don't service this area yet.";
     if (!/^[1-9][0-9]{5}$/.test(d.pincode)) return "Enter your 6-digit PIN code.";
+    if (!d.dob) return d.type === "business" ? "Enter the contact person's date of birth." : "Enter your date of birth.";
+    if (d.dob > $("suDob").max) return "You need to be 18 or older to create an account.";
     if (d.password.length < 8) return "Choose a password of at least 8 characters.";
     if (d.password !== $("suPw2").value) return "The two passwords don't match.";
     return "";
@@ -365,16 +379,20 @@
     if (err) { $("suError").textContent = err; return; }
     var code = otpShown() && !resend ? $("suOtpCode").value.trim() : "";
     if (otpShown() && !resend && code.length !== 6) { $("suError").textContent = "Enter the 6-digit code from the email."; $("suOtpCode").focus(); return; }
+    if (otpShown() && !resend && $("suDob2").value !== d.dob) {
+      $("suError").textContent = $("suDob2").value ? "That date of birth doesn't match the one in the form. Check both." : "Confirm the date of birth.";
+      $("suDob2").focus(); return;
+    }
     var btn = $("suSubmit"); btn.disabled = true; btn.textContent = code ? "Checking the code…" : "Please wait…";
     $("suDupeYes").disabled = true;
-    Suite.api("customerSignup", { customer: d, confirmSeparate: separate, otp: code, resend: !!resend }).then(function (res) {
+    Suite.api("customerSignup", { customer: d, confirmSeparate: separate, otp: code, resend: !!resend, dobConfirm: code ? $("suDob2").value : "" }).then(function (res) {
       btn.disabled = false; btn.textContent = otpShown() ? "Confirm and create my account" : "Create my account"; $("suDupeYes").disabled = false;
       if (res && res.otp) {
         $("suDupe").hidden = true; btn.hidden = false;
         if (res.sent) {
           otpEmail = d.email;
           $("suOtp").hidden = false; $("suOtpText").textContent = res.message;
-          $("suOtpCode").value = ""; $("suOtpCode").focus();
+          $("suOtpCode").value = ""; $("suDob2").value = ""; $("suOtpCode").focus();
           btn.textContent = "Confirm and create my account";
           otpCountdown(60);
           $("suError").textContent = "";
