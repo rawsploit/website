@@ -162,12 +162,42 @@
     });
   }
 
+  /* The office changed the shop or price list (e.g. a shop added from Tally): fetch it again in the background,
+     keeping today's route, bills and shops added here. Quiet: a short note only. */
+  var listBusy = false, lastSigCheck = 0;
+  function refreshList() {
+    if (listBusy || !st.boot) return Promise.resolve();
+    listBusy = true;
+    var before = (st.boot.shops || []).length;
+    return call("salesBootstrap", {}).then(function (res) {
+      st.boot = res; st.bootAt = Date.now();
+      st.newShops = pendingShops();
+      keepNewShops();
+      save();
+      var more = (res.shops || []).length - before;
+      if (more > 0) flash(more + " new shop" + (more === 1 ? "" : "s") + " from the office added to your list.", "ok");
+      refreshIfList();
+    }).catch(function () { /* stays on the list it has; tries again later */ }).then(function () { listBusy = false; });
+  }
+  function checkList(sig) {
+    lastSigCheck = Date.now();
+    if (sig && st.boot && sig !== st.boot.listSig) return refreshList();
+    return Promise.resolve();
+  }
+  // nothing to send: still look for office changes now and then (every 5 minutes while the app is open)
+  function maybeCheckList() {
+    if (Suite.isDemo() || !st.boot || listBusy || syncing || !navigator.onLine || !tokenOk()) return;
+    if (Date.now() - lastSigCheck < 5 * 60000) return;
+    lastSigCheck = Date.now();
+    call("salesListSig", {}).then(function (res) { return checkList(res.listSig); }).catch(function () {});
+  }
+
   var syncing = false;
   function sync(manual) {
     var list = pending().filter(function (e) { return e.state !== "err" || manual; });
     var shopsOut = pendingShops().filter(function (n) { return n.state !== "err" || manual; });
     status();
-    if (syncing || (!list.length && !shopsOut.length)) return Promise.resolve();
+    if (syncing || (!list.length && !shopsOut.length)) { maybeCheckList(); return Promise.resolve(); }
     if (!navigator.onLine) { if (manual) flash("No signal right now. Your bills are safe on the phone and will go when signal returns.", "warn"); return Promise.resolve(); }
     if (!tokenOk() && !Suite.isDemo()) { st.needLogin = true; save(); status(); if (manual) askLogin(); return Promise.resolve(); }
     syncing = true; status();
@@ -204,6 +234,7 @@
       });
       st.needLogin = false; st.lastSync = Date.now();
       save();
+      setTimeout(function () { checkList(res.listSig); }, 0);
       if (manual) flash(res.failed && res.failed.length ? res.failed.length + " entr" + (res.failed.length === 1 ? "y" : "ies") + " couldn't be saved. Open Day summary to see why." : "All sent to the office.", res.failed && res.failed.length ? "err" : "ok");
     }).catch(function (e) {
       if (e.session) { st.needLogin = true; save(); if (manual) askLogin(); }

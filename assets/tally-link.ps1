@@ -25,7 +25,7 @@ $Company  = '__COMPANY__'
 $TallyUrl = 'http://localhost:9000'
 $Days     = 45                       # vouchers from the last 45 days are sent each time
 $Every    = 15                       # minutes between syncs
-$Agent    = 'tally-link-ps 1.9'
+$Agent    = 'tally-link-ps 1.10'
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -113,7 +113,7 @@ function Read-Tally {
   $toD = Get-Date; $fromD = $toD.AddDays(-$Days)
   $from = $fromD.ToString('d-MMM-yyyy', [Globalization.CultureInfo]::InvariantCulture)
   $to   = $toD.ToString('d-MMM-yyyy', [Globalization.CultureInfo]::InvariantCulture)
-  $x = Get-TallyCollection 'Voucher' 'DATE,VOUCHERTYPENAME,VOUCHERNUMBER,PARTYLEDGERNAME,NARRATION,GUID,ALLLEDGERENTRIES.LIST,LEDGERENTRIES.LIST,ALLINVENTORYENTRIES.LIST' $from $to
+  $x = Get-TallyCollection 'Voucher' 'DATE,VOUCHERTYPENAME,VOUCHERNUMBER,REFERENCE,PARTYLEDGERNAME,NARRATION,GUID,ALLLEDGERENTRIES.LIST,LEDGERENTRIES.LIST,ALLINVENTORYENTRIES.LIST' $from $to
   $vouchers = @()
   foreach ($v in (Nodes $x.ENVELOPE.BODY.DATA.COLLECTION 'VOUCHER')) {
     # Tally can list the same line under both ALLLEDGERENTRIES and LEDGERENTRIES:
@@ -141,7 +141,7 @@ function Read-Tally {
     if ($pl) { $amount = [math]::Abs($pl.amount) }
     else { foreach ($ln in $lines) { if ($ln.amount -lt 0) { $amount += -$ln.amount } } }
     $vouchers += @{ date = (Txt $v 'DATE'); type = (Txt $v 'VOUCHERTYPENAME'); number = (Txt $v 'VOUCHERNUMBER');
-                    party = $party; amount = $amount; narration = (Txt $v 'NARRATION'); guid = (Txt $v 'GUID'); ledgers = $lines }
+                    party = $party; amount = $amount; narration = (Txt $v 'NARRATION'); guid = (Txt $v 'GUID'); reference = (Txt $v 'REFERENCE'); ledgers = $lines }
   }
   return @{ ledgers = $ledgers; items = $items; vouchers = $vouchers;
             from = $fromD.ToString('yyyyMMdd'); to = $toD.ToString('yyyyMMdd') }
@@ -176,6 +176,37 @@ function Read-ImportResult([string]$text) {
             message = ($errs -join '; ') }
 }
 
+
+# How Tally numbers each voucher type. "Automatic" means Tally ignores the bill number we send and uses its own,
+# so the bill and the voucher wouldn't match: vouchers of that type wait until it is set to Manual.
+function Get-Numbering {
+  $out = @{}
+  try {
+    $x = Get-TallyCollection 'VoucherType' 'NAME,NUMBERINGMETHOD' '' ''
+    foreach ($t in (Nodes $x.ENVELOPE.BODY.DATA.COLLECTION 'VOUCHERTYPE')) {
+      $n = (NameOf $t).Trim().ToLower()
+      if ($n) { $out[$n] = (Txt $t 'NUMBERINGMETHOD').Trim() }
+    }
+  } catch { }
+  return $out
+}
+function Numbering-Problem($numbering, [string]$vtype) {
+  $m = [string]$numbering[$vtype.Trim().ToLower()]
+  if ($m -match '^(Automatic|Multi-user Auto)$') {
+    return "Waiting: Tally numbers '" + $vtype + "' vouchers itself (" + $m + "), so the bill number wouldn't match. " +
+           "In Tally: Alter > Voucher Type > " + $vtype + ", set Method of voucher numbering to Manual (or Automatic (Manual Override)). It goes on the next run."
+  }
+  return ''
+}
+
+# Tally parked it in Import Exceptions instead of creating it, without a reason. Existing exceptions also stop new masters going in.
+$ExceptionsHelp = "Tally put it aside under Import Exceptions. In Tally: Display More Reports > Exception Reports > Import Exceptions. " +
+                  "Delete what's parked there (don't resolve old vouchers: they'd post twice), then press Try again."
+function Fail-Text($ans, [string]$what) {
+  if ($ans.message) { return 'Tally said: ' + $ans.message }
+  if ($ans.exceptions -gt 0) { return $ExceptionsHelp }
+  return "Tally didn't accept " + $what + ' (no reason given).'
+}
 
 # a new stock item; $full = $false leaves out HSN/GST (used if Tally refuses them)
 function Item-Xml($p, [bool]$full) {
@@ -281,7 +312,11 @@ function Send-Outbox($ledgers, $stock, $vouchers) {
   $have = @{}; $haveItem = @{}; $haveVch = @{}
   foreach ($l in $ledgers) { if ($l.name) { $have[([string]$l.name).Trim().ToLower()] = $true } }
   foreach ($i in $stock) { if ($i.name) { $haveItem[([string]$i.name).Trim().ToLower()] = $true } }
-  foreach ($v in $vouchers) { if ($v.number) { $haveVch[([string]$v.type + '|' + [string]$v.number).ToLower()] = $true } }
+  foreach ($v in $vouchers) {
+    if ($v.number) { $haveVch[([string]$v.type + '|' + [string]$v.number).ToLower()] = $true }
+    if ($v.reference) { $haveVch[([string]$v.type + '|' + [string]$v.reference).ToLower()] = $true }
+  }
+  $numbering = $null
   $results = @(); $made = 0; $there = 0; $bad = 0; $held = 0; $failedNames = @{}; $unitsDone = @{}
   foreach ($it in $items) {
     $r = @{ id = $it.id; status = 'failed'; message = '' }
@@ -301,7 +336,7 @@ function Send-Outbox($ledgers, $stock, $vouchers) {
             if ($ans.created -ge 1) { $ans.message = 'Created in Tally without HSN/GST details (Tally said: ' + $first + '). Add them in Tally.' } }
           if ($ans.created -ge 1) { $r.status = 'posted'; $r.message = $(if ($ans.message) { $ans.message } else { 'Created in Tally' }); $made++; $haveItem[$key] = $true }
           elseif ($ans.message -match 'already exists|duplicate') { $r.status = 'exists'; $r.message = 'Already in Tally'; $there++ }
-          else { $r.message = $(if ($ans.message) { 'Tally said: ' + $ans.message } else { "Tally didn't accept it (no reason given)." }); $bad++; $failedNames[$key] = $true }
+          else { $r.message = Fail-Text $ans 'it'; $bad++; $failedNames[$key] = $true }
         }
         $results += $r; continue
       }
@@ -311,11 +346,14 @@ function Send-Outbox($ledgers, $stock, $vouchers) {
         foreach ($n in @($it.payload.needs.ledgers) + @($it.payload.party)) { if ($n -and $failedNames.ContainsKey(([string]$n).Trim().ToLower())) { $blocked += [string]$n } }
         if ($blocked.Count) { $r.status = 'held'; $r.message = 'Waiting for ' + (($blocked | Select-Object -Unique) -join ', ') + " (couldn't be created in Tally)"; $held++; $results += $r; continue }
         $key = ([string]$it.payload.vtype + '|' + [string]$it.payload.number).ToLower()
+        if ($null -eq $numbering) { $numbering = Get-Numbering }
+        $np = $(if ($haveVch.ContainsKey($key)) { '' } else { Numbering-Problem $numbering ([string]$it.payload.vtype) })
+        if ($np) { $r.status = 'held'; $r.message = $np; $held++; $results += $r; continue }
         if ($haveVch.ContainsKey($key)) { $r.status = 'exists'; $r.message = 'A ' + $it.payload.vtype + ' voucher with this number is already in Tally'; $there++ }
         else {
           $ans = Read-ImportResult (Post-ToTally (Import-Envelope (Sales-Xml $it.payload) 'Vouchers'))
           if ($ans.created -ge 1) { $r.status = 'posted'; $r.message = $(if ($it.kind -eq 'cnote') { 'Credit note created in Tally' } else { 'Sales voucher created in Tally' }); $made++; $haveVch[$key] = $true }
-          else { $r.message = $(if ($ans.message) { 'Tally said: ' + $ans.message } else { "Tally didn't accept the voucher (no reason given)." }); $bad++ }
+          else { $r.message = Fail-Text $ans 'the voucher'; $bad++ }
         }
         $results += $r; continue
       }
@@ -333,7 +371,7 @@ function Send-Outbox($ledgers, $stock, $vouchers) {
           $r.status = 'posted'; if (-not $ans.message) { $ans.message = 'Created in Tally' }; $r.message = $ans.message; $made++
           $have[([string]$it.payload.name).Trim().ToLower()] = $true
         } elseif ($ans.message -match 'already exists|duplicate') { $r.status = 'exists'; $r.message = 'Already in Tally'; $there++ }
-        else { $r.message = $(if ($ans.message) { 'Tally said: ' + $ans.message } else { "Tally didn't accept it (no reason given)." }); $bad++; $failedNames[([string]$it.payload.name).Trim().ToLower()] = $true }
+        else { $r.message = Fail-Text $ans 'it'; $bad++; $failedNames[([string]$it.payload.name).Trim().ToLower()] = $true }
       }
     } catch { $r.message = 'Problem posting: ' + $_.Exception.Message; $bad++ }
     $results += $r
